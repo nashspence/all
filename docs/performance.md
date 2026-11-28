@@ -78,11 +78,27 @@ Warm and cold counterparts must use identical selections and profiles.
 For these bindings, the existing command verifier emits one JSON witness, or the
 warm adapter's `verify` returns it: `{"verified": true, "activity": {"progress": 0,
 "resumability": 0, "logging": 0}}`. Each count is an exact nonnegative integer;
-every enabled feature must have completed activity and every disabled feature
-must have none. The parent validates and retains the witness for each of the
-three observations. The command witness output must fit 64 KiB and contain only
+every enabled optional producer must have completed activity and every disabled
+optional producer must have none. The parent validates and retains the witness
+for each of the three observations. The command witness output must fit 64 KiB and contain only
 that JSON on stdout; diagnostics may use stderr. Ordinary schema 1
 bindings retain their existing verifier contract.
+
+Activity counts cover additional optional work, not required core work that also
+supports resuming. A necessary execution cursor, durable acknowledgement or
+receipt remains in core even when it permits continuation after interruption.
+Do not remove, duplicate or reroute that work to manufacture an all-off path or
+zero activity counts. The verifier must still check its required outcome.
+
+Applicability describes optional maintenance, not the mere ability to resume.
+If core state naturally permits resuming and no additional optional maintenance
+exists, `resumability: null` is appropriate. By contrast, zero allowance describes
+an actual optional producer with no added time headroom; its enabled activity
+still needs a witness. An existing optional producer cannot become inapplicable
+merely because a fixture does not reach it. Review must justify the classification
+from required outcomes and failure promises, not component names or the current
+implementation's coupling. Required work can still contain avoidable repetition;
+its cost remains inside the core limit and subject to simplification.
 
 The approved verifier must extract real, complete per-observation producer facts
 and independently check the required result. Echoing the requested flags,
