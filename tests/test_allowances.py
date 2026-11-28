@@ -6,8 +6,10 @@ are test inputs, not approved consumer budgets or component-cost measurements.
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,21 +31,34 @@ def run(subject, work, repeat):
     selected = json.loads(os.environ["ALL_PERFORMANCE_FEATURES"])
     behavior = json.loads((Path(subject) / "behavior.json").read_text())
     directory = Path(work) / ("repeat-" + str(repeat))
-    directory.mkdir()
-    total = 0
+    directory.mkdir(exist_ok=True)
+    core_cursor = directory / "core-cursor.json"
+    if not core_cursor.exists():
+        core_cursor.write_text(json.dumps({"unit": 0, "total": 0}))
+    cursor = json.loads(core_cursor.read_text())
     for unit in (1, 2):
-        total += unit
+        if unit <= cursor["unit"]:
+            continue
+        total = cursor["total"] + unit
+        cursor = {"unit": unit, "total": total}
+        core_cursor.write_text(json.dumps(cursor))
         if selected["progress"]:
             with (directory / "progress.events").open("a") as output:
                 output.write(str(unit) + "\\n")
-        if selected["resumability"] and unit % 2 == 0 and not behavior.get("skip_checkpoint"):
+        checkpoint_enabled = selected["resumability"] or behavior.get("force_checkpoint")
+        if checkpoint_enabled and unit % 2 == 0 and not behavior.get("skip_checkpoint"):
             (directory / "checkpoint.json").write_text(json.dumps({"unit": unit, "total": total}))
         if selected["logging"] or behavior.get("force_logging"):
             with (directory / "logging.events").open("a") as output:
                 output.write("completed:" + str(unit) + "\\n")
+        if unit == 1 and behavior.get("interrupt_after_first"):
+            raise RuntimeError("synthetic interruption")
+    total = json.loads(core_cursor.read_text())["total"]
     if selected["progress"] and repeat == 1 and behavior.get("periodic_stall"):
         time.sleep(0.2)
     (directory / "result.json").write_text(json.dumps({"repeat": repeat, "total": total}))
+    if behavior.get("drop_core_cursor"):
+        core_cursor.unlink()
     return {"elapsed_ns": 1, "max_wall_ns": 999999999999, "exercised": True}
 '''
 
@@ -53,6 +68,7 @@ from pathlib import Path
 def extract(work, repeat):
     directory = Path(work) / ("repeat-" + str(repeat))
     assert json.loads((directory / "result.json").read_text()) == {"repeat": repeat, "total": 3}
+    assert json.loads((directory / "core-cursor.json").read_text()) == {"unit": 2, "total": 3}
     counts = {"progress": 0, "resumability": 0, "logging": 0}
     for feature, expected in (("progress", ["1", "2"]), ("logging", ["completed:1", "completed:2"])):
         path = directory / (feature + ".events")
@@ -274,6 +290,43 @@ class AllowanceIntegrationTests(unittest.TestCase):
                         self.assertGreater(observation["elapsed_ns"], 1)
         self.assertNotIn("feature_witness", result["operations"]["plain"]["observations"][0])
 
+    def test_natural_resuming_keeps_required_cursor_in_core(self):
+        authority = self.authority(optional=dict.fromkeys(FEATURES))
+        result = self.run_admitted(authority)
+        self.assertEqual(result["verdict"], "pass", result)
+        self.assertEqual(set(result["operations"]), {"cold_core", "warm_core"})
+        for row in result["operations"].values():
+            for observation in row["observations"]:
+                self.assertEqual(observation["feature_witness"],
+                                 {"verified": True, "activity": dict.fromkeys(FEATURES, 0)})
+                self.assertTrue(observation["completed"] and observation["verified"])
+
+        work = self.root / "interrupted"
+        work.mkdir()
+        command = [sys.executable, str(self.subject / "command.py"), "run",
+                   str(self.subject), str(work), "0"]
+        env = dict(os.environ, ALL_PERFORMANCE_FEATURES=json.dumps(dict.fromkeys(FEATURES, False)))
+        self.behavior(interrupt_after_first=True)
+        interrupted = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertNotEqual(interrupted.returncode, 0)
+        directory = work / "repeat-0"
+        self.assertEqual(json.loads((directory / "core-cursor.json").read_text()),
+                         {"unit": 1, "total": 1})
+        self.assertFalse((directory / "checkpoint.json").exists())
+        self.behavior()
+        subprocess.run(command, env=env, check=True, capture_output=True)
+        verified = subprocess.run([*command[:2], "verify", *command[3:]], env=env,
+                                  check=True, capture_output=True, text=True)
+        validate_witness((), json.loads(verified.stdout))
+
+    def test_missing_core_cursor_fails_even_with_optional_maintenance_off(self):
+        self.behavior(drop_core_cursor=True)
+        result = self.run_admitted(self.authority(optional=dict.fromkeys(FEATURES)))
+        self.assertEqual(result["verdict"], "failed", result)
+        for row in result["operations"].values():
+            self.assertTrue(all(observation["completed"] and not observation["verified"]
+                                for observation in row["observations"]))
+
     def test_pinned_expansion_rejects_missing_mislabeled_extra_and_mismatched_modes(self):
         limits, bindings = self.documents()
         mutations = []
@@ -351,6 +404,7 @@ class AllowanceIntegrationTests(unittest.TestCase):
     def test_unreached_checkpoint_and_disabled_optional_work_fail_correct_fast_results(self):
         for feature, behavior, failed_suffix in (
                 ("resumability", {"skip_checkpoint": True}, "resumability"),
+                ("resumability", {"force_checkpoint": True}, "core"),
                 ("progress", {"force_logging": True}, "core")):
             with self.subTest(feature=feature):
                 self.behavior(**behavior)
