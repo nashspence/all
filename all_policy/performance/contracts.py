@@ -19,6 +19,8 @@ LIMITS_PATH = ".all/performance/limits.json"
 BINDINGS_PATH = ".all/performance/bindings.json"
 REPETITIONS = 3
 MAX_OPERATIONS = 32
+MAX_OPERATION_TIMEOUT_NS = 600_000_000_000
+MAX_COHORT_TIMEOUT_NS = 3_600_000_000_000
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,12 @@ class Binding:
 
 
 @dataclass(frozen=True)
+class Watchdogs:
+    operation_timeout_ns: int = 30_000_000_000
+    cohort_timeout_ns: int = 300_000_000_000
+
+
+@dataclass(frozen=True)
 class Authority:
     revision: str
     repository: str
@@ -49,6 +57,7 @@ class Authority:
     bindings_sha256: str
     limits: object
     bindings: object
+    watchdogs: Watchdogs = Watchdogs()
 
 
 def _require(condition, message):
@@ -118,9 +127,24 @@ def load_authority(checkout, approved_revision, repository):
         digests.append(hashlib.sha256(data).hexdigest())
     limits_doc, bindings_doc = documents
     rows, selections = _limits(limits_doc)
-    _require(set(bindings_doc) == {"schema", "repository", "operations"}
-             and bindings_doc["schema"] == 1 and bindings_doc["repository"] == repository,
+    required = {"schema", "repository", "operations"}
+    _require(isinstance(bindings_doc, dict) and required <= set(bindings_doc)
+             and set(bindings_doc) <= required | {"watchdogs"}
+             and type(bindings_doc["schema"]) is int and bindings_doc["schema"] == 1
+             and bindings_doc["repository"] == repository,
              "invalid binding schema or repository")
+    watchdogs = Watchdogs()
+    if "watchdogs" in bindings_doc:
+        spec = bindings_doc["watchdogs"]
+        _require(isinstance(spec, dict)
+                 and set(spec) == {"operation_timeout_ns", "cohort_timeout_ns"},
+                 "whole-operation watchdogs require both explicit bounds")
+        operation, cohort = spec["operation_timeout_ns"], spec["cohort_timeout_ns"]
+        _require(type(operation) is int and 30_000_000_000 < operation <= MAX_OPERATION_TIMEOUT_NS
+                 and type(cohort) is int and 300_000_000_000 < cohort <= MAX_COHORT_TIMEOUT_NS
+                 and operation < cohort,
+                 "whole-operation watchdogs exceed shared bounds or are not longer than small CI")
+        watchdogs = Watchdogs(operation, cohort)
     bindings = bindings_doc["operations"]
     _require(isinstance(rows, dict) and 0 < len(rows) <= MAX_OPERATIONS
              and isinstance(bindings, dict) and set(rows) == set(bindings),
@@ -173,7 +197,7 @@ def load_authority(checkout, approved_revision, repository):
                          and limits[binding.cold_operation].profile == limits[name].profile,
                          "warm and cold counterparts require the same features and profile")
     return Authority(approved_revision, repository, *digests,
-                     MappingProxyType(limits), MappingProxyType(operations))
+                     MappingProxyType(limits), MappingProxyType(operations), watchdogs)
 
 
 def evaluate(limit, admission, observations):
