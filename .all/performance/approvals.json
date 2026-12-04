@@ -2,29 +2,29 @@
   "schema": 1,
   "profiles": {
     "public-linux-x64-4cpu-native-api-v1": {
-      "source_commit": "6758fd2b75a92fd44277350ca8eac981c32a8010",
-      "source_digest": "0ba6c46cf1a4f79c68d94ea1d62b4389d1fd16dd4fc8e3dbde466dee4553ddf8",
+      "source_commit": "7712bde7e9a50fcc14a9af822f83f3ac02008728",
+      "source_digest": "aa060d1e79d3cb217f575826c47b0fcd72b3bcf08e8a3a8641e3933db13e521f",
       "workflow": ".github/workflows/core-profile-refresh.yml",
       "workflow_digest": "a8116d89f75cbf7db4bd09091d88b6d9050ca7a615ee9a49b85e9a8f0c9798e6",
       "qualification_runs": [
-        46077839351
+        47273624437
       ],
       "disposition": {
-        "url": "https://github.com/nashspence/all/issues/69#issuecomment-7229576743",
-        "reason": "Reviewed new epoch for the exact #68 merged implementation: two sequential fresh cohorts pass all 24 original allocations and unchanged raw limits. The earlier admitted cold miss in run 45921652177 remains unchanged and its cause unproven; this is new-source qualification, not a rerun replacement or retroactive waiver."
+        "url": "https://github.com/nashspence/all/issues/69#issuecomment-7402476844",
+        "reason": "Reviewed new epoch for exact #79 merged material source: all 24 original allocations across two consecutive core cohorts and all 12 original prepared-storage allocations pass unchanged limits, probes, workflow identities and availability requirements. Original ZIP/packet/report/durable receipt commitments verified and maintained classifiers replayed; earlier epochs and failures remain retained without rerun replacement or waiver. Consumer approval remains separate."
       }
     },
     "public-linux-x64-4cpu-prepared-ext4-v2": {
-      "source_commit": "6758fd2b75a92fd44277350ca8eac981c32a8010",
-      "source_digest": "0ba6c46cf1a4f79c68d94ea1d62b4389d1fd16dd4fc8e3dbde466dee4553ddf8",
+      "source_commit": "7712bde7e9a50fcc14a9af822f83f3ac02008728",
+      "source_digest": "aa060d1e79d3cb217f575826c47b0fcd72b3bcf08e8a3a8641e3933db13e521f",
       "workflow": ".github/workflows/storage-profile-refresh.yml",
       "workflow_digest": "cbb9d963022af10d1d9475404fd8865012082ffa6e623ab13719985d2cc8210b",
       "qualification_runs": [
-        46077839295
+        47273624460
       ],
       "disposition": {
-        "url": "https://github.com/nashspence/all/issues/69#issuecomment-7229576743",
-        "reason": "Reviewed enrollment of the exact #68 merged implementation: all 12 original prepared-v2 workers pass unchanged resource and operation requirements. Earlier campaigns and the two new Riverhog engineering comparison misses remain retained; consumer numerical approval is separate."
+        "url": "https://github.com/nashspence/all/issues/69#issuecomment-7402476844",
+        "reason": "Reviewed new epoch for exact #79 merged material source: all 24 original allocations across two consecutive core cohorts and all 12 original prepared-storage allocations pass unchanged limits, probes, workflow identities and availability requirements. Original ZIP/packet/report/durable receipt commitments verified and maintained classifiers replayed; earlier epochs and failures remain retained without rerun replacement or waiver. Consumer approval remains separate."
       }
     }
   }
