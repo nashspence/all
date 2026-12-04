@@ -13,6 +13,8 @@ def main(argv=None):
     parser.add_argument("--repository", required=True)
     parser.add_argument("--subject", required=True)
     parser.add_argument("--storage", action="append", required=True, metavar="PROFILE=PATH")
+    parser.add_argument("--operation", action="append", metavar="APPROVED_ID",
+                        help="stage selected approved operations; partial coverage cannot pass the suite")
     args = parser.parse_args(argv)
     try:
         roots = {}
@@ -22,7 +24,7 @@ def main(argv=None):
                 raise ValueError("storage profiles must have one explicit path")
             roots[profile] = path
         authority = load_authority(args.authority, args.approved_revision, args.repository)
-        result = run_suite(authority, args.subject, roots)
+        result = run_suite(authority, args.subject, roots, operations=args.operation)
     except Exception as error:
         result = {"verdict": "failed", "error": type(error).__name__ + ": " + str(error)}
     print(json.dumps(result, sort_keys=True))

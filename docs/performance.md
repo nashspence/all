@@ -189,11 +189,66 @@ pass; incorrect, incomplete, changed-source or invalid evidence is `failed` and
 exits 3. A minimum or average is diagnostic only. Later environment measurements
 cannot waive a miss.
 
-One invocation has at most 32 approved operations, a 300-second cohort watchdog
-and 30-second phase watchdogs. These bound small CI qualification; they do not
-replace separately approved large pre-release end-to-end runs on the declared
-native hardware/storage profile. No scheduled workflow is installed by this
-package.
+### Bounded whole-operation qualification
+
+Ordinary bindings retain at most 32 operations, a 300-second cohort watchdog and
+30-second phase watchdogs. A separately reviewed `bindings.json` may add this
+top-level declaration for complete operations that exceed those small-CI bounds:
+
+```json
+"watchdogs": {
+  "operation_timeout_ns": 120000000000,
+  "cohort_timeout_ns": 1200000000000
+}
+```
+
+These example watchdogs allow a 120-second operation and a 20-minute cohort;
+they approve no consumer budget, binding or profile. The numbers come only from
+the approved Git object, participate in its binding hash and are recorded in the
+result. Candidate edits and command-line inputs cannot increase them. Explicit
+operation watchdogs must be greater than 30 seconds and at most 600 seconds;
+cohort watchdogs must be greater than 300 seconds, greater than the operation
+watchdog and at most 3,600 seconds. These finite shared guardrails support bounded
+pre-release qualification; they are not product input limits. Larger qualification
+needs its own reviewed path rather than an unlimited wait.
+
+Only the timed complete command or warm `run` response gets the longer operation
+watchdog. Probes, excluded preparation/startup, independent verification and drain
+retain their 30-second control bounds; resource setup retains its own existing
+bounds. All phases are also clipped by the one cohort deadline. An expired
+cohort cannot launch new work. A timed-out original is retained as incomplete,
+its children are stopped and received, and it is not replaced. A completed,
+correct observation above `max_wall_ns` remains a raw miss even when it fits the
+watchdog. The watchdog does not change that budget or subtract completion work.
+
+For example, a separately approved 78-second operation can use these 120-second
+and 1,200-second watchdogs. Warm and cold counterparts still each require three
+original observations. Six observations at the raw limit consume 468 seconds;
+reviewers must also allocate cohort time for actual probes, preparation,
+verification, receiving and drain. No productive work may move outside the
+complete-operation boundary to fit a control timeout. The control tests in
+`tests/test_whole_operation.py` exercise completed observations between 30 and 78
+seconds, and completed misses, using an explicit virtual parent clock around real
+fixture processes; they are not empirical product performance evidence.
+
+A workflow may stage named approved operations with repeated `--operation ID`
+arguments. The result records the complete required inventory, selected names
+and unselected names. Each selected operation still needs current shared approval,
+actual resource admission, unchanged source/binding hashes and all three complete,
+correct observations. Per-operation outcomes remain visible, but **partial
+coverage cannot pass the suite**: it exits 2 (`unqualified`) if the selected work
+otherwise passes; failures and misses retain their stronger verdicts. No flag
+changes applicability, removes an applicable optional case or combines separate
+partial packets into complete acceptance. Omit selection to qualify the entire
+approved inventory. Core-first evidence can guide integration without claiming
+that the eventual applicable optional inventory has passed.
+
+The actual approved prepared-storage/runtime admission, independent verifier and
+complete custody/receiving obligations remain required. These watchdogs grant no
+profile approval, durability claim or numerical product authority. Material
+shared implementation changes require the existing qualification and reviewed
+profile reinstatement process before consumer acceptance. No scheduled workflow
+is installed by this package.
 
 ## Controlled native storage qualification
 

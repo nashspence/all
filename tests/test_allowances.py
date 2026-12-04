@@ -268,6 +268,35 @@ class AllowanceIntegrationTests(unittest.TestCase):
                 patch("all_policy.performance.runner._preflight", return_value=admitted_evidence()):
             return run_suite(authority, self.subject, {CORE: self.storage})
 
+    def test_staged_core_preserves_all_optional_cases_and_cannot_qualify_the_inventory(self):
+        limits, bindings = self.documents()
+        bindings["watchdogs"] = dict(operation_timeout_ns=120_000_000_000,
+                                     cohort_timeout_ns=1_200_000_000_000)
+        revision = self.pin(limits, bindings)
+        authority = load_authority(self.subject, revision, "nashspence/example")
+        with patch("all_policy.performance.runner.require_current", return_value={CORE: {"status": "active"}}), \
+                patch("all_policy.performance.runner._preflight", return_value=admitted_evidence()):
+            result = run_suite(authority, self.subject, {CORE: self.storage},
+                               operations=["warm_core", "cold_core"])
+        self.assertEqual(result["verdict"], "unqualified")
+        self.assertEqual(result["coverage"]["state"], "partial")
+        self.assertEqual(result["coverage"]["selected_operations"], ["cold_core", "warm_core"])
+        self.assertEqual(len(result["coverage"]["unselected_operations"]), 8)
+        self.assertEqual(len(result["coverage"]["required_operations"]), 10)
+        for row in result["operations"].values():
+            self.assertEqual(row["decision"]["verdict"], "pass", row)
+            self.assertEqual(row["features"], [])
+            self.assertEqual(len(row["observations"]), 3)
+            for observation in row["observations"]:
+                self.assertEqual(observation["feature_witness"]["activity"], dict.fromkeys(FEATURES, 0))
+        complete = self.run_admitted(authority)
+        self.assertEqual(complete["verdict"], "pass", complete)
+        self.assertEqual(complete["coverage"]["state"], "complete")
+        self.assertEqual(len(complete["operations"]), 10)
+        for row in complete["operations"].values():
+            for observation in row["observations"]:
+                validate_witness(tuple(row["features"]), observation["feature_witness"])
+
     def test_pinned_modes_drive_cold_and_warm_production_and_reviewed_witnesses(self):
         authority = self.authority(ordinary=True)
         with patch.dict("os.environ", {"ALL_PERFORMANCE_FEATURES": '{"logging":true,"invented":true}'}):

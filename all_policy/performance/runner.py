@@ -25,7 +25,6 @@ from .contracts import REPETITIONS, _unique, evaluate
 from .profiles import admit
 from .approval import require_current
 
-MAX_COHORT_SECONDS = 300
 MAX_PHASE_SECONDS = 30
 
 
@@ -95,8 +94,8 @@ class _ProcessScope:
             self.libc.prctl(36, self.previous.value, 0, 0, 0)
 
 
-def _remaining(deadline):
-    seconds = min(MAX_PHASE_SECONDS, deadline - time.monotonic())
+def _remaining(deadline, timeout_seconds=MAX_PHASE_SECONDS):
+    seconds = min(timeout_seconds, deadline - time.monotonic())
     if seconds <= 0:
         raise TimeoutError("fixed cohort deadline exhausted; no automatic retry")
     return seconds
@@ -142,13 +141,13 @@ def _children_remain(process):
         return False
 
 
-def _wait(process, deadline):
+def _wait(process, deadline, timeout_seconds=MAX_PHASE_SECONDS):
     # Linux pidfds avoid Popen.wait(timeout)'s polling sleeps entering short budgets.
     descriptor = os.pidfd_open(process.pid)
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(descriptor, selectors.EVENT_READ)
-            if not selector.select(_remaining(deadline)):
+            if not selector.select(_remaining(deadline, timeout_seconds)):
                 raise TimeoutError("process deadline exceeded")
         return process.wait()
     finally:
@@ -169,7 +168,9 @@ def _preflight(root, deadline):
             _stop(process)
 
 
-def _command(argv, subject, work, deadline, repeat=0, features=None, witness=False):
+def _command(argv, subject, work, deadline, repeat=0, features=None, witness=False,
+             timeout_seconds=MAX_PHASE_SECONDS):
+    _remaining(deadline, timeout_seconds)
     substitutions = dict(python=sys.executable, subject=str(subject), work=str(work), repeat=repeat)
     command = [argument.format_map(substitutions) for argument in argv]
     # Harness output must not add members to a candidate's measured directory.
@@ -179,7 +180,7 @@ def _command(argv, subject, work, deadline, repeat=0, features=None, witness=Fal
         process = subprocess.Popen(command, cwd=subject, env=_environment(subject, work, features),
                                    stdout=output, stderr=log, start_new_session=True)
         try:
-            code = _wait(process, deadline)
+            code = _wait(process, deadline, timeout_seconds)
             if code != 0 or _children_remain(process):
                 raise RuntimeError(f"command did not complete cleanly (exit {code} or live descendants)")
             elapsed = time.perf_counter_ns() - start
@@ -221,8 +222,8 @@ class _Worker:
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
 
-    def receive(self, kind, repeat=None, witness=False):
-        until = time.monotonic() + _remaining(self.deadline)
+    def receive(self, kind, repeat=None, witness=False, timeout_seconds=MAX_PHASE_SECONDS):
+        until = time.monotonic() + _remaining(self.deadline, timeout_seconds)
         while b"\n" not in self.buffer:
             seconds = until - time.monotonic()
             if seconds <= 0 or not self.selector.select(seconds):
@@ -244,6 +245,7 @@ class _Worker:
             raise RuntimeError("unexpected worker response; timing/authority claims are not accepted")
 
     def send(self, kind, repeat=None):
+        _remaining(self.deadline)
         self.process.stdin.write(json.dumps(dict(kind=kind, repeat=repeat)).encode() + b"\n")
         self.process.stdin.flush()
 
@@ -257,9 +259,10 @@ class _Worker:
                 pass
 
 
-def _measure(binding, subject, work, deadline):
+def _measure(binding, subject, work, deadline, operation_timeout_seconds=MAX_PHASE_SECONDS):
     observations, stages, worker = [], {}, None
     try:
+        _remaining(deadline)
         _check_files(subject, binding)
         if binding.mode == "request":
             start = time.perf_counter_ns()
@@ -277,11 +280,12 @@ def _measure(binding, subject, work, deadline):
                                                      features=binding.features)
                     start = time.perf_counter_ns()
                     row["elapsed_ns"] = _command(binding.command, subject, work, deadline, repeat,
-                                                 features=binding.features)
+                                                 features=binding.features,
+                                                 timeout_seconds=operation_timeout_seconds)
                 else:
                     start = time.perf_counter_ns()
                     worker.send("run", repeat)
-                    worker.receive("complete", repeat)
+                    worker.receive("complete", repeat, timeout_seconds=operation_timeout_seconds)
                     row["elapsed_ns"] = time.perf_counter_ns() - start
                 row["completed"] = True
                 verification_start = time.perf_counter_ns()
@@ -300,7 +304,7 @@ def _measure(binding, subject, work, deadline):
                 if row["elapsed_ns"] is None and start is not None:
                     row["elapsed_ns"] = time.perf_counter_ns() - start
                 row["error"] = type(error).__name__ + ": " + str(error)
-                if worker is not None or time.monotonic() >= deadline:
+                if isinstance(error, TimeoutError) or worker is not None or time.monotonic() >= deadline:
                     break
         if worker is not None:
             start = time.perf_counter_ns()
@@ -333,28 +337,47 @@ def _candidate_revision(subject):
     return revision
 
 
-def run_suite(authority, subject, storage_roots):
+def _selection(authority, operations):
+    if operations is None:
+        return tuple(authority.limits)
+    if (not isinstance(operations, (list, tuple)) or not operations
+            or any(not isinstance(name, str) or name not in authority.limits for name in operations)
+            or len(set(operations)) != len(operations)):
+        raise ValueError("selection must name distinct operations from the approved inventory")
+    return tuple(name for name in authority.limits if name in operations)
+
+
+def run_suite(authority, subject, storage_roots, *, operations=None):
     """Accept only under current central approval, then own the complete lifecycle."""
-    approval = require_current({limit.profile for limit in authority.limits.values()})
+    selected = _selection(authority, operations)
+    approval = require_current({authority.limits[name].profile for name in selected})
     with _ProcessScope():
-        record = _run_suite(authority, subject, storage_roots)
+        record = _run_suite(authority, subject, storage_roots, operations=selected)
     record["profile_approval"] = approval
     return record
 
 
-def _run_suite(authority, subject, storage_roots):
+def _run_suite(authority, subject, storage_roots, *, operations=None):
     """One bounded cohort; every required operation runs three times, with no retry.
 
     storage_roots is a workflow-owned mapping from shared profile IDs to paths.
     It cannot grant a capability: actual mount metadata and probes determine it.
     """
     started = time.perf_counter_ns()
-    deadline = time.monotonic() + MAX_COHORT_SECONDS
+    selected = _selection(authority, operations)
+    deadline = time.monotonic() + authority.watchdogs.cohort_timeout_ns / 1_000_000_000
     subject = Path(subject).resolve()
     record = {"schema": 1, "authority_revision": authority.revision,
               "repository": authority.repository, "limits_sha256": authority.limits_sha256,
               "bindings_sha256": authority.bindings_sha256, "shared_source": source_info(),
-              "preflights": {}, "operations": {}}
+              "preflights": {}, "operations": {},
+              "watchdogs": {"operation_timeout_ns": authority.watchdogs.operation_timeout_ns,
+                            "cohort_timeout_ns": authority.watchdogs.cohort_timeout_ns,
+                            "control_timeout_ns": MAX_PHASE_SECONDS * 1_000_000_000},
+              "coverage": {"state": "complete" if len(selected) == len(authority.limits) else "partial",
+                           "required_operations": list(authority.limits),
+                           "selected_operations": list(selected),
+                           "unselected_operations": [name for name in authority.limits if name not in selected]}}
     try:
         record["candidate_revision"] = _candidate_revision(subject)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -362,7 +385,7 @@ def _run_suite(authority, subject, storage_roots):
         return record
     # All preflights precede all candidate code. Later conditions cannot waive a miss.
     admitted_profiles = {}
-    for profile in sorted({limit.profile for limit in authority.limits.values()}):
+    for profile in sorted({authority.limits[name].profile for name in selected}):
         root = None
         try:
             root = Path(storage_roots[profile]).resolve(strict=True)
@@ -379,14 +402,16 @@ def _run_suite(authority, subject, storage_roots):
         admitted_profiles[profile] = (root, admission)
     for profile, (root, admission) in admitted_profiles.items():
         for name, limit in authority.limits.items():
-            if limit.profile != profile:
+            if name not in selected or limit.profile != profile:
                 continue
             binding = authority.bindings[name]
             observations, stages = [], {}
             if admission["admitted"]:
                 try:
                     with tempfile.TemporaryDirectory(prefix="all-operation-", dir=root) as directory:
-                        observations, stages = _measure(binding, subject, Path(directory), deadline)
+                        observations, stages = _measure(
+                            binding, subject, Path(directory), deadline,
+                            authority.watchdogs.operation_timeout_ns / 1_000_000_000)
                 except Exception as error:
                     stages["error"] = type(error).__name__ + ": " + str(error)
             decision = evaluate(limit, admission, observations)
@@ -407,6 +432,8 @@ def _run_suite(authority, subject, storage_roots):
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         record["source_error"] = str(error)
         verdicts.add("failed")
+    if record["coverage"]["state"] == "partial":
+        verdicts.add("unqualified")
     record["verdict"] = next(v for v in ("failed", "miss", "unqualified", "pass") if v in verdicts)
     record["total_ns"] = time.perf_counter_ns() - started
     return record
