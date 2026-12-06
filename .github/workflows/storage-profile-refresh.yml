@@ -49,6 +49,7 @@ jobs:
           repository: nashspence/all
           ref: 5086428a29871eeb267ea7225537aa0225930bac
           path: campaign
+          sparse-checkout: experiments/66
           persist-credentials: false
       - name: Check out actual Fishhat source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
