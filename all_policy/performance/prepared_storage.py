@@ -27,7 +27,7 @@ import time
 
 
 BASE = Path("/var/lib/all-policy-66")
-IMAGE_BYTES = 256 * 1024 * 1024
+IMAGE_BYTES = 1024 * 1024 * 1024
 SCHEMA = "all-prepared-native-storage/1"
 PROFILE_ID = "public-linux-x64-4cpu-prepared-ext4-v2"
 MANIFEST_NAME = "resource.json"
@@ -292,7 +292,7 @@ def _setup(context, report):
         item["image_identity"] = _identity(image)
         mountpoint.mkdir(mode=0o700)
         item["mountpoint_identity"] = _identity(mountpoint)
-        _command(context, report, ["dd", "if=/dev/zero", "of=" + str(image), "bs=1M", "count=256",
+        _command(context, report, ["dd", "if=/dev/zero", "of=" + str(image), "bs=1M", "count=" + str(IMAGE_BYTES // (1024 * 1024)),
                                     "conv=notrunc,fsync", "status=none"], timeout=60)
         _same_identity(image, item["image_identity"], regular=True)
         item["image_identity"] = _identity(image)
