@@ -25,11 +25,28 @@ The protected workflow selects three independent inputs: the installed shared
 revision. Run the installed shared command in isolation, for example
 `python -I -m all_policy performance`; do not import its authority or timer from
 the candidate checkout. A full commit ID alone does not prove approval. Required
-workflow protection and independent review determine which commit is approved.
+workflow protection and the owning repository's explicit approval policy determine
+which commit is approved.
+
+A maintainer may grant standing authority for fixture corrections, diagnostics and
+corresponding binding-hash and authority-pin updates during initial performance
+integration, without further approval or independent review for each correction.
+That authority applies only while existing performance and verification
+requirements remain unchanged and all original evidence, including failures, is
+preserved. Substantive contract changes still require explicit maintainer review.
+The delegated authority must be recorded by the owning repository; it does not
+permit candidate code to select its own limits, profile, timer or acceptance rule.
+
+Focused checks may precede exploratory diagnostic cohorts while complete CI runs
+in parallel. Full passing CI for the exact final source remains required before
+merge and final acceptance. A diagnostic run retains its exact source and original
+outcome; running it early neither supplies missing qualification nor replaces a
+failed observation. Current shared profile approval, actual admission, approved
+Git-object bindings and all measurement and verification checks still apply.
 
 At that approved commit, `.all/performance/limits.json` contains only schema,
 operation IDs, fixed `max_wall_ns` numbers and shared profile IDs. Design does not
-implement a benchmark or a reference program. Separately reviewed
+implement a benchmark or a reference program. The authorized
 `.all/performance/bindings.json` names the real operation, exact completion
 boundary, commands or adapter, fixture/verifier hashes and cold counterpart.
 Integration may propose that binding but cannot approve its own easier boundary
@@ -320,8 +337,8 @@ paths call the actual candidate implementation. **20 ms warm and 125 ms cold are
 predeclared demonstration budgets, not approved product requirements.**
 
 For a reviewed adoption, place the example limits and bindings at the two
-`.all/performance/` paths in the authority repository and obtain the independent
-approval described above. Keep the approved fixture/adapter path in the candidate.
+`.all/performance/` paths in the authority repository and obtain the approval
+described above. Keep the approved fixture/adapter path in the candidate.
 From a protected installed shared runner with Python 3.11.9, run:
 
 ```sh
