@@ -15,16 +15,16 @@
       }
     },
     "public-linux-x64-4cpu-prepared-ext4-v2": {
-      "source_commit": "7712bde7e9a50fcc14a9af822f83f3ac02008728",
-      "source_digest": "aa060d1e79d3cb217f575826c47b0fcd72b3bcf08e8a3a8641e3933db13e521f",
+      "source_commit": "3231e3785325387b3babb5862cf2fe005058ffa9",
+      "source_digest": "4ea024318ebef00aaab715f14bc6cad43289e73610d82e91bb3f4e817f84f09b",
       "workflow": ".github/workflows/storage-profile-refresh.yml",
-      "workflow_digest": "cbb9d963022af10d1d9475404fd8865012082ffa6e623ab13719985d2cc8210b",
+      "workflow_digest": "7ad0a6c13ecef877fa5c638f6d55f4d68e200fe66ec1651ab9dc6b5abf19c7c4",
       "qualification_runs": [
-        47273624460
+        47676860382
       ],
       "disposition": {
-        "url": "https://github.com/nashspence/all/issues/69#issuecomment-7402476844",
-        "reason": "Reviewed new epoch for exact #79 merged material source: all 24 original allocations across two consecutive core cohorts and all 12 original prepared-storage allocations pass unchanged limits, probes, workflow identities and availability requirements. Original ZIP/packet/report/durable receipt commitments verified and maintained classifiers replayed; earlier epochs and failures remain retained without rerun replacement or waiver. Consumer approval remains separate."
+        "url": "https://github.com/nashspence/all/issues/83#issuecomment-7461363228",
+        "reason": "Reviewed exact-source prepared capacity and corrected frozen workload checkout: all twelve original allocations qualify unchanged limits, custody, admission, raw observations, verification and receiving. Earlier failed epochs remain retained. This enrolls only PREPARED_EXT4; the independent original core miss remains unapproved and tracked in all issue 86."
       }
     }
   }
