@@ -12,7 +12,7 @@ This version is approved for the scope and qualified source recorded in [all #66
 |---|---|
 | Execution | Public GitHub-hosted Ubuntu 24.04, Linux x86-64; four available CPUs and at least 14 GiB effective memory |
 | Runtime | **Python 3.12.16**, including the shared probe/runner and the timed Python operation |
-| Storage | Two owned 256 MiB file-backed loop filesystems, both ext4 with verified direct I/O |
+| Storage | Two owned 1 GiB file-backed loop filesystems, both ext4 with verified direct I/O |
 | Prepared mount settings | Barriers enabled, `data=ordered`, `max_batch_time=0`, `nosuid,nodev,noatime`, and `errors=remount-ro` |
 | Backing root | Its existing data mode is preserved; barriers are enabled and `max_batch_time=0` is verified and later restored |
 | Protected custody | Root-owned private ancestry and an immutable 0400 `resource.json`, bound to preparation source, repository/ref, run, attempt, runner and actual device/backing identities |
@@ -115,6 +115,9 @@ The normal entrypoint checks current central approval and binds installed bytes
 to their qualified implementation. An older package lacking this check cannot
 be remotely rewritten. Changes to resource, helper, probe or acceptance semantics
 need a prospective version/qualification decision; maintenance-only source
-changes need exact-source qualification without changing those semantics.
+changes need exact-source qualification without changing those semantics. The fixed
+capacity belongs to that source revision and is verified against fully allocated
+image bytes. A changed capacity requires fresh qualification and reviewed
+enrollment before use; earlier evidence does not qualify the new resource.
 Consumer numerical contracts, native correctness, custody and release readiness
 remain project-owned. No consumer repeats the central research campaign per PR.
