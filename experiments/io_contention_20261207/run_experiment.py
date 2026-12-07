@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from load_monitor import Load, TelemetryMonitor
 
 PROFILE = "public-linux-x64-4cpu-prepared-ext4-v2"
-BRANCH = "refs/heads/experiment/io-contention-20261207"
+BRANCH = "refs/heads/experiment/io-contention-moderate-20261207"
 CANDIDATE = "d59bf460beb5377b0bd63f1594d02af2b84713a3"
 AUTHORITY = "627eb74ba7c77c218e442cfc005b328a98591de6"
 SHARED = "3231e3785325387b3babb5862cf2fe005058ffa9"
@@ -59,7 +59,7 @@ def cohort(args, root_a, writer, directory, loaded):
               "operation": "publish16_p1_cold_core", "partial_diagnostic": True,
               "started_ns": time.monotonic_ns(), "load_started_ns": None,
               "load_trigger": "first all-operation directory, created only after admission"}
-    load = Load(writer / name, mode="disk", rate_mib=None, max_seconds=900) if loaded else None
+    load = Load(writer / name, mode="disk", rate_mib=16, max_seconds=900) if loaded else None
     if load is not None:
         load.prepare()
     monitor = TelemetryMonitor(interval=0.25, max_seconds=900)
@@ -93,7 +93,11 @@ def cohort(args, root_a, writer, directory, loaded):
             os.killpg(process.pid, signal.SIGKILL)
             process.wait(timeout=10)
         if load_started:
-            save(directory / "load.json", load.stop())
+            load_receipt = load.stop()
+            save(directory / "load.json", load_receipt)
+            if not load_receipt.get("joined") or not load_receipt.get("final_receipt_received") or load_receipt.get("error") or load_receipt.get("forced_actions"):
+                record["external_watchdog"] = True
+                record["load_termination_or_validity_unconfirmed"] = True
         save(directory / "telemetry.json", monitor.stop())
         record["finished_ns"] = time.monotonic_ns()
         save(directory / "condition.json", record)
@@ -118,7 +122,7 @@ def main():
             "candidate_revision": CANDIDATE, "approved_authority": AUTHORITY,
             "shared_revision": SHARED, "shared_source": source_info(),
             "worker": args.worker, "budget_ns": 78_000_000_000,
-            "load": "one cyclic 128MiB file, 1MiB buffered writes with fdatasync, unthrottled",
+            "load": "one cyclic 128MiB file, 1MiB buffered writes with fdatasync, capped at 16MiB/s",
             "load_location": "different filesystem, same root backing device as prepared images",
             "sequence": ["quiet", "load", "quiet"] if args.worker != 2 else ["load", "quiet", "load"],
             "selected_operation": "publish16_p1_cold_core", "repetitions_per_cohort": 3,
@@ -142,7 +146,7 @@ def main():
             raise RuntimeError("initial installed source audit failed")
         # Fresh owned storage for every condition prevents failed fixture WAL from
         # changing later capacity. Setup/cleanup remain outside all product clocks.
-        for index, condition in enumerate(["micro", *plan["sequence"]]):
+        for index, condition in enumerate(plan["sequence"], start=1):
             directory = args.output / (f"{index}-{condition}" if index else "micro")
             directory.mkdir()
             context = None

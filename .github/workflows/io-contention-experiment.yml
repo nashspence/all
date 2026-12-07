@@ -1,7 +1,7 @@
-name: Frozen Riverhog disk contention experiment
+name: Moderate disk contention mitigation check
 on:
   push:
-    branches: [experiment/io-contention-20261207]
+    branches: [experiment/io-contention-moderate-20261207]
     paths: ['experiments/io_contention_20261207/**', '.github/workflows/io-contention-experiment.yml']
 permissions:
   contents: read
@@ -12,9 +12,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 1
       matrix:
-        worker: [1, 2, 3]
+        worker: [1]
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
@@ -62,7 +62,7 @@ jobs:
           mise x -- uv pip install --python "$RUNNER_TEMP/io-experiment-venv/bin/python" --no-deps "$GITHUB_WORKSPACE/shared"
           sudo chown -R --no-dereference root:root "$GITHUB_WORKSPACE/candidate" "$GITHUB_WORKSPACE/authority"
           mkdir -p "$RUNNER_TEMP/io-experiment-output"
-      - name: Observe three fixed cohorts with controlled disk interference
+      - name: Observe fixed quiet and 16 MiB per second competing-writer cohorts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
