@@ -53,19 +53,21 @@ class CounterTests(unittest.TestCase):
         measured.mkdir()
         info = measured.stat()
         number = f"{os.major(info.st_dev)}:{os.minor(info.st_dev)}"
+        disk = f"{os.major(info.st_dev) + 1}:0"
+        backing = f"{os.major(info.st_dev) + 1}:1"
         self.device(number, "loop0")
-        self.device("8:0", "disk")
-        self.device("8:1", "disk/part1", partition="8:0")
+        self.device(disk, "disk")
+        self.device(backing, "disk/part1", partition=disk)
         metadata = {"mount": {"maj:min": number}, "prepared_storage": {
             "binding_sha256": "a" * 64, "manifest_sha256": "b" * 64,
             "resource_roots": {"root_loop_a": str(measured)},
-            "verification": {"root": {"maj:min": "8:1"}, "mounts": {"a": {"mount": {"maj:min": number}}}}}}
+            "verification": {"root": {"maj:min": backing}, "mounts": {"a": {"mount": {"maj:min": number}}}}}}
         self.collector.bind(CORE, measured, {"metadata": metadata})
         with diagnostic.capture(self.collector), diagnostic.phase("operation", operation="cold", repeat=2):
             self.collector.sample(force=True)
-        self.assertEqual(set(self.collector.devices), {number, "8:0", "8:1"})
-        self.assertIn({"from": "8:1", "to": "8:0", "relationship": "partition_parent"}, self.collector.edges)
-        self.assertIn({"from": number, "to": "8:1", "relationship": "prepared_backing_filesystem"}, self.collector.edges)
+        self.assertEqual(set(self.collector.devices), {number, disk, backing})
+        self.assertIn({"from": backing, "to": disk, "relationship": "partition_parent"}, self.collector.edges)
+        self.assertIn({"from": number, "to": backing, "relationship": "prepared_backing_filesystem"}, self.collector.edges)
         self.assertTrue(all(row["matches_preflight"] for row in self.collector.resources))
         row = self.collector.samples[0]
         self.assertEqual(row["pressure_total_us"]["io"], {"some": 123, "full": 45})
