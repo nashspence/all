@@ -15,16 +15,16 @@
       }
     },
     "public-linux-x64-4cpu-prepared-ext4-v2": {
-      "source_commit": "3231e3785325387b3babb5862cf2fe005058ffa9",
-      "source_digest": "4ea024318ebef00aaab715f14bc6cad43289e73610d82e91bb3f4e817f84f09b",
+      "source_commit": "64bde99994e4f1aac5ec5ba6af82e9f85613f41d",
+      "source_digest": "28ad64a21b644f650840b91cc368c7547b332b75eb470aa2b1870c25eea62422",
       "workflow": ".github/workflows/storage-profile-refresh.yml",
       "workflow_digest": "7ad0a6c13ecef877fa5c638f6d55f4d68e200fe66ec1651ab9dc6b5abf19c7c4",
       "qualification_runs": [
-        47676860382
+        47898833169
       ],
       "disposition": {
-        "url": "https://github.com/nashspence/all/issues/83#issuecomment-7461363228",
-        "reason": "Reviewed exact-source prepared capacity and corrected frozen workload checkout: all twelve original allocations qualify unchanged limits, custody, admission, raw observations, verification and receiving. Earlier failed epochs remain retained. This enrolls only PREPARED_EXT4; the independent original core miss remains unapproved and tracked in all issue 86."
+        "url": "https://github.com/nashspence/all/pull/89",
+        "reason": "Reviewed bounded operation-time observer implementation under standing maintainer authority: all twelve original allocations qualify unchanged limits, custody, admission, raw observations, verification and receiving. Earlier failed epochs remain retained. This enrolls only PREPARED_EXT4; the independent original core miss remains unapproved and tracked in all issue 86."
       }
     }
   }
