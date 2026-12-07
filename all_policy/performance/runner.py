@@ -7,7 +7,7 @@ substitutes it for native storage. A preflight rejection never earns a pass.
 """
 import hashlib
 import ctypes
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import importlib.metadata
 import json
 import os
@@ -20,6 +20,7 @@ import tempfile
 import time
 import platform
 
+from . import diagnostics
 from .allowances import FEATURES, validate_witness
 from .contracts import REPETITIONS, _unique, evaluate
 from .profiles import admit
@@ -89,7 +90,8 @@ class _ProcessScope:
 
     def __exit__(self, *unused):
         try:
-            _kill_owned_children()
+            with diagnostics.phase("final_receiving"):
+                _kill_owned_children()
         finally:
             self.libc.prctl(36, self.previous.value, 0, 0, 0)
 
@@ -147,7 +149,7 @@ def _wait(process, deadline, timeout_seconds=MAX_PHASE_SECONDS):
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(descriptor, selectors.EVENT_READ)
-            if not selector.select(_remaining(deadline, timeout_seconds)):
+            if not diagnostics.select(selector, _remaining(deadline, timeout_seconds)):
                 raise TimeoutError("process deadline exceeded")
         return process.wait()
     finally:
@@ -177,6 +179,7 @@ def _command(argv, subject, work, deadline, repeat=0, features=None, witness=Fal
     with (tempfile.TemporaryFile(dir=work.parent) as log,
           (tempfile.TemporaryFile(dir=work.parent) if witness else nullcontext(log)) as output):
         start = time.perf_counter_ns()
+        diagnostics.mark("timer_start", start)
         process = subprocess.Popen(command, cwd=subject, env=_environment(subject, work, features),
                                    stdout=output, stderr=log, start_new_session=True)
         try:
@@ -184,6 +187,7 @@ def _command(argv, subject, work, deadline, repeat=0, features=None, witness=Fal
             if code != 0 or _children_remain(process):
                 raise RuntimeError(f"command did not complete cleanly (exit {code} or live descendants)")
             elapsed = time.perf_counter_ns() - start
+            diagnostics.mark("timer_stop", start + elapsed)
             if witness:
                 output.seek(0)
                 data = output.read(65537)
@@ -192,7 +196,9 @@ def _command(argv, subject, work, deadline, repeat=0, features=None, witness=Fal
                 return json.loads(data, object_pairs_hook=_unique)
             return elapsed
         finally:
-            _stop(process)
+            diagnostics.mark("command_receiving_start", time.perf_counter_ns())
+            with diagnostics.phase("command_receiving"):
+                _stop(process)
 
 
 def _check_files(subject, binding):
@@ -226,7 +232,7 @@ class _Worker:
         until = time.monotonic() + _remaining(self.deadline, timeout_seconds)
         while b"\n" not in self.buffer:
             seconds = until - time.monotonic()
-            if seconds <= 0 or not self.selector.select(seconds):
+            if seconds <= 0 or not diagnostics.select(self.selector, seconds):
                 raise TimeoutError("worker response deadline exceeded")
             data = os.read(self.process.stdout.fileno(), 4096)
             if not data:
@@ -265,62 +271,82 @@ def _measure(binding, subject, work, deadline, operation_timeout_seconds=MAX_PHA
         _remaining(deadline)
         _check_files(subject, binding)
         if binding.mode == "request":
-            start = time.perf_counter_ns()
-            worker = _Worker(binding, subject, work, deadline)
-            worker.receive("ready")
-            stages["startup_ns"] = time.perf_counter_ns() - start
+            with diagnostics.phase("startup"):
+                start = time.perf_counter_ns()
+                worker = _Worker(binding, subject, work, deadline)
+                worker.receive("ready")
+                stages["startup_ns"] = time.perf_counter_ns() - start
         for repeat in range(REPETITIONS):
             start = None
             row = {"elapsed_ns": None, "completed": False, "verified": False, "error": None}
             observations.append(row)
             try:
-                if worker is None:
-                    if binding.prepare:
+                if worker is None and binding.prepare:
+                    with diagnostics.phase("preparation", repeat=repeat):
                         row["prepare_ns"] = _command(binding.prepare, subject, work, deadline, repeat,
                                                      features=binding.features)
-                    start = time.perf_counter_ns()
-                    row["elapsed_ns"] = _command(binding.command, subject, work, deadline, repeat,
-                                                 features=binding.features,
-                                                 timeout_seconds=operation_timeout_seconds)
-                else:
-                    start = time.perf_counter_ns()
-                    worker.send("run", repeat)
-                    worker.receive("complete", repeat, timeout_seconds=operation_timeout_seconds)
-                    row["elapsed_ns"] = time.perf_counter_ns() - start
+                with diagnostics.phase("operation", repeat=repeat):
+                    if worker is None:
+                        start = time.perf_counter_ns()
+                        row["elapsed_ns"] = _command(binding.command, subject, work, deadline, repeat,
+                                                     features=binding.features,
+                                                     timeout_seconds=operation_timeout_seconds)
+                    else:
+                        start = time.perf_counter_ns()
+                        diagnostics.mark("timer_start", start)
+                        worker.send("run", repeat)
+                        worker.receive("complete", repeat, timeout_seconds=operation_timeout_seconds)
+                        row["elapsed_ns"] = time.perf_counter_ns() - start
+                        diagnostics.mark("timer_stop", start + row["elapsed_ns"])
                 row["completed"] = True
-                verification_start = time.perf_counter_ns()
-                if worker is None:
-                    witness = _command(binding.verify, subject, work, deadline, repeat,
-                                       features=binding.features, witness=binding.features is not None)
-                else:
-                    worker.send("verify", repeat)
-                    witness = worker.receive("verified", repeat, witness=binding.features is not None)
-                if binding.features is not None:
-                    row["feature_witness"] = witness
-                    validate_witness(binding.features, witness)
-                row["verification_ns"] = time.perf_counter_ns() - verification_start
+                with diagnostics.phase("verification", repeat=repeat):
+                    verification_start = time.perf_counter_ns()
+                    if worker is None:
+                        witness = _command(binding.verify, subject, work, deadline, repeat,
+                                           features=binding.features, witness=binding.features is not None)
+                    else:
+                        worker.send("verify", repeat)
+                        witness = worker.receive("verified", repeat, witness=binding.features is not None)
+                    if binding.features is not None:
+                        row["feature_witness"] = witness
+                        validate_witness(binding.features, witness)
+                    row["verification_ns"] = time.perf_counter_ns() - verification_start
                 row["verified"] = True
             except Exception as error:
                 if row["elapsed_ns"] is None and start is not None:
                     row["elapsed_ns"] = time.perf_counter_ns() - start
+                diagnostics.mark("observation_error", time.perf_counter_ns())
                 row["error"] = type(error).__name__ + ": " + str(error)
                 if isinstance(error, TimeoutError) or worker is not None or time.monotonic() >= deadline:
                     break
         if worker is not None:
-            start = time.perf_counter_ns()
-            worker.send("close")
-            worker.receive("closed")
-            _wait(worker.process, deadline)
-            stages["drain_ns"] = time.perf_counter_ns() - start
-            if worker.process.returncode != 0 or _children_remain(worker.process):
-                raise RuntimeError("warm worker did not drain completely")
+            with diagnostics.phase("drain"):
+                start = time.perf_counter_ns()
+                worker.send("close")
+                worker.receive("closed")
+                _wait(worker.process, deadline)
+                stages["drain_ns"] = time.perf_counter_ns() - start
+                if worker.process.returncode != 0 or _children_remain(worker.process):
+                    raise RuntimeError("warm worker did not drain completely")
         _check_files(subject, binding)
     except Exception as error:
         stages["error"] = type(error).__name__ + ": " + str(error)
     finally:
         if worker is not None:
-            worker.close()
+            with diagnostics.phase("worker_receiving"):
+                worker.close()
     return observations, stages
+
+
+@contextmanager
+def _workspace(root):
+    with diagnostics.phase("workspace_setup"):
+        temporary = tempfile.TemporaryDirectory(prefix="all-operation-", dir=root)
+    try:
+        yield Path(temporary.name)
+    finally:
+        with diagnostics.phase("workspace_cleanup"):
+            temporary.cleanup()
 
 
 def _candidate_revision(subject):
@@ -347,13 +373,34 @@ def _selection(authority, operations):
     return tuple(name for name in authority.limits if name in operations)
 
 
-def run_suite(authority, subject, storage_roots, *, operations=None):
+def run_suite(authority, subject, storage_roots, *, operations=None, diagnostic_path=None):
     """Accept only under current central approval, then own the complete lifecycle."""
     selected = _selection(authority, operations)
+    if diagnostic_path is not None:
+        diagnostic_path = Path(diagnostic_path).resolve()
+        forbidden = [Path(subject).resolve(), *(Path(root).resolve() for root in storage_roots.values())]
+        if (diagnostic_path.exists() or not diagnostic_path.parent.is_dir()
+                or any(diagnostic_path.is_relative_to(root) for root in forbidden)):
+            raise ValueError("diagnostics require a new file outside candidate and measured storage")
     approval = require_current({authority.limits[name].profile for name in selected})
-    with _ProcessScope():
-        record = _run_suite(authority, subject, storage_roots, operations=selected)
+    observer, observer_error = None, None
+    if diagnostic_path is not None:
+        try:
+            observer = diagnostics.Collector()
+        except Exception as error:
+            observer_error = type(error).__name__
+    with diagnostics.capture(observer):
+        with _ProcessScope():
+            record = _run_suite(authority, subject, storage_roots, operations=selected)
     record["profile_approval"] = approval
+    if diagnostic_path is not None:
+        try:
+            if observer is None:
+                record["diagnostics"] = {"state": "unavailable", "error": observer_error}
+            else:
+                record["diagnostics"] = observer.publish(diagnostic_path, record)
+        except Exception as error:
+            record["diagnostics"] = {"state": "unavailable", "error": type(error).__name__}
     return record
 
 
@@ -392,12 +439,14 @@ def _run_suite(authority, subject, storage_roots, *, operations=None):
             key = str(root)
             if key not in record["preflights"]:
                 start = time.perf_counter_ns()
-                record["preflights"][key] = _preflight(root, deadline)
+                with diagnostics.phase("preflight"):
+                    record["preflights"][key] = _preflight(root, deadline)
                 record["preflights"][key]["total_ns"] = time.perf_counter_ns() - start
         except (KeyError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             key = f"unavailable:{profile}"
             record["preflights"][key] = {"errors": [{"probe": "metadata", "error": str(error)}]}
         evidence = record["preflights"][key]
+        diagnostics.bind(profile, root, evidence)
         admission = admit(profile, evidence)
         admitted_profiles[profile] = (root, admission)
     for profile, (root, admission) in admitted_profiles.items():
@@ -408,10 +457,11 @@ def _run_suite(authority, subject, storage_roots, *, operations=None):
             observations, stages = [], {}
             if admission["admitted"]:
                 try:
-                    with tempfile.TemporaryDirectory(prefix="all-operation-", dir=root) as directory:
-                        observations, stages = _measure(
-                            binding, subject, Path(directory), deadline,
-                            authority.watchdogs.operation_timeout_ns / 1_000_000_000)
+                    with diagnostics.phase("operation_scope", operation=name):
+                        with _workspace(root) as directory:
+                            observations, stages = _measure(
+                                binding, subject, directory, deadline,
+                                authority.watchdogs.operation_timeout_ns / 1_000_000_000)
                 except Exception as error:
                     stages["error"] = type(error).__name__ + ": " + str(error)
             decision = evaluate(limit, admission, observations)

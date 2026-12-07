@@ -150,6 +150,33 @@ hashes, the installed shared module hashes, runtime, actual mount/options/device
 and block topology, all raw probes, all observations and separate excluded costs.
 This is a reviewed-code measurement boundary, not a hostile-code sandbox.
 
+## Advisory operation-time diagnostics
+
+The protected caller may add `--diagnostics PATH` to retain passive Linux
+observations alongside the original result. Use a new output file outside the
+candidate and measured storage. The existing single-threaded parent samples at
+lifecycle boundaries and every two seconds while waiting; it buffers a bounded
+record in memory and writes the sidecar only after receiving children and
+removing operation workspaces. No observer thread, background benchmark or
+streaming telemetry writer runs during the operation.
+
+The sidecar binds the original result and source hashes, admitted resource roles
+and guest device numbers. It records CPU ticks, pressure totals, layered block
+counters, observed descendant CPU, waited-for child CPU, actual timer markers,
+receiving and verification boundaries, sample gaps, collection cost, errors and
+retention overflow. Reads are not atomic. Short-lived or other-thread-spawned
+children may escape the observed CPU lower bound; waited-for CPU overlaps it.
+Device layers also overlap and must not be added together. Preparation and
+postflight outside this runner need their own evidence.
+
+Counter or sidecar failure is explicit diagnostic unavailability; it does not
+change a product verdict. Collection work inside a timer remains in its raw
+elapsed time, with no overhead subtraction. Diagnostics cannot approve a
+profile, identify an external contender, exclude a slow observation or excuse a
+miss. Product work itself can cause high pressure, and guest counters may omit
+hypervisor contention. A prospective environmental eligibility rule requires
+its own qualification and authority.
+
 ## Two explicit timing boundaries
 
 **Command:** the parent times process launch through completed foreground command

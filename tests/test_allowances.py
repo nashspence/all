@@ -19,6 +19,7 @@ from all_policy.performance.allowances import (
 )
 from all_policy.performance.contracts import BINDINGS_PATH, LIMITS_PATH, load_authority
 from all_policy.performance.profiles import CAPS_NS, CORE
+from all_policy.performance import runner
 from all_policy.performance.runner import run_suite
 
 
@@ -405,7 +406,7 @@ class AllowanceIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_authority(self.subject, revision, "nashspence/example")
 
-    def test_real_miss_survives_candidate_budget_change_and_false_timing_claim(self):
+    def test_parent_clock_miss_survives_candidate_budget_change_and_false_timing_claim(self):
         authority = self.authority(optional=dict(progress=0, resumability=None, logging=None),
                                    warm_core=100_000_000)
         self.behavior(periodic_stall=True)
@@ -416,7 +417,30 @@ class AllowanceIntegrationTests(unittest.TestCase):
         proposal_path.write_text(json.dumps(proposal))
         candidate = self.commit()
         pinned = load_authority(self.subject, authority.revision, "nashspence/example")
-        result = self.run_admitted(pinned)
+        # This control tests authority and exact mixed-observation arithmetic,
+        # not whether unrelated file I/O fits 100ms on an arbitrary CI worker.
+        # Keep actual commands, the intentional stall, witnesses and receiving;
+        # advance only the parent clock at observed original completions.
+        real_wait, real_receive, real_init = runner._wait, runner._Worker.receive, runner._Worker.__init__
+        clock, selections = [0], {}
+        def initialize(worker, binding, *args):
+            real_init(worker, binding, *args)
+            selections[worker] = binding.features
+        def wait(process, deadline, timeout_seconds=30):
+            code = real_wait(process, deadline, timeout_seconds)
+            clock[0] += 1_000_000
+            return code
+        def receive(worker, kind, repeat=None, witness=False, timeout_seconds=30):
+            value = real_receive(worker, kind, repeat, witness, timeout_seconds)
+            if kind == "complete":
+                delayed = "progress" in selections[worker] and repeat == 1
+                clock[0] += 200_000_000 if delayed else 1_000_000
+            return value
+        with patch.object(runner.time, "perf_counter_ns", side_effect=lambda: clock[0]), \
+                patch.object(runner, "_wait", side_effect=wait), \
+                patch.object(runner._Worker, "__init__", initialize), \
+                patch.object(runner._Worker, "receive", receive):
+            result = self.run_admitted(pinned)
         self.assertEqual(result["candidate_revision"], candidate)
         self.assertEqual(result["authority_revision"], authority.revision)
         self.assertEqual(result["verdict"], "miss", result)
@@ -426,7 +450,7 @@ class AllowanceIntegrationTests(unittest.TestCase):
         self.assertEqual(decision["miss_kind"], "mixed")
         self.assertEqual(decision["over_budget_indices"], [1])
         self.assertEqual(len(row["observations"]), 3)
-        self.assertGreater(decision["samples_ns"][1], 150_000_000)
+        self.assertEqual(decision["samples_ns"], [1_000_000, 200_000_000, 1_000_000])
         self.assertTrue(all(observation["verified"] for observation in row["observations"]))
         self.assertEqual(result["operations"]["warm_core"]["decision"]["verdict"], "pass")
 
