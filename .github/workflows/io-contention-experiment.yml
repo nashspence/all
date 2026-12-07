@@ -1,0 +1,92 @@
+name: Frozen Riverhog disk contention experiment
+on:
+  push:
+    branches: [experiment/io-contention-20261207]
+    paths: ['experiments/io_contention_20261207/**', '.github/workflows/io-contention-experiment.yml']
+permissions:
+  contents: read
+jobs:
+  experiment:
+    if: ${{ github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        worker: [1, 2, 3]
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: experiment
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: nashspence/riverhog
+          ref: d59bf460beb5377b0bd63f1594d02af2b84713a3
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: nashspence/riverhog
+          ref: 627eb74ba7c77c218e442cfc005b328a98591de6
+          path: authority
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: nashspence/all
+          ref: 3231e3785325387b3babb5862cf2fe005058ffa9
+          path: shared
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        id: python
+        with:
+          python-version: '3.12.16'
+          check-latest: false
+      - uses: jdx/mise-action@9e7f7633ff6f6d6048a9418a68d48f288f50eb14
+        with:
+          working_directory: candidate
+      - uses: docker/setup-docker-action@77e84dbf09b47d1e29270283c22f16145aa85ca1
+        with:
+          version: v29.3.1
+      - name: Install exact frozen product and unchanged shared package
+        env:
+          BASE_PYTHON: ${{ steps.python.outputs.python-path }}
+        shell: bash
+        run: |
+          docker pull postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+          cd "$GITHUB_WORKSPACE/candidate"
+          UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/io-experiment-venv" mise x -- uv sync --locked --no-editable --all-packages --group dev --python "$BASE_PYTHON" --no-python-downloads
+          mise x -- uv pip install --python "$RUNNER_TEMP/io-experiment-venv/bin/python" --no-deps "$GITHUB_WORKSPACE/shared"
+          sudo chown -R --no-dereference root:root "$GITHUB_WORKSPACE/candidate" "$GITHUB_WORKSPACE/authority"
+          mkdir -p "$RUNNER_TEMP/io-experiment-output"
+      - name: Observe three fixed cohorts with controlled disk interference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          control="/dev/shm/io-experiment-${GITHUB_RUN_ID}-${{ matrix.worker }}"
+          sudo mkdir -m 700 "$control"
+          set +e
+          sudo --preserve-env=HOME,PATH,GH_TOKEN,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,RUNNER_ARCH,ImageOS,ImageVersion,GITHUB_REPOSITORY,GITHUB_REF,GITHUB_SHA,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME,RUNNER_NAME "$RUNNER_TEMP/io-experiment-venv/bin/python" -I -B "$GITHUB_WORKSPACE/experiment/experiments/io_contention_20261207/run_experiment.py" --candidate "$GITHUB_WORKSPACE/candidate" --authority "$GITHUB_WORKSPACE/authority" --output "$control" --worker "${{ matrix.worker }}"
+          original_status=$?
+          exit "$original_status"
+      - name: Collect original evidence from control memory
+        if: always()
+        shell: bash
+        run: |
+          control="/dev/shm/io-experiment-${GITHUB_RUN_ID}-${{ matrix.worker }}"
+          mkdir -p "$RUNNER_TEMP/io-experiment-output"
+          if [[ ! -d "$control" ]]; then exit 0; fi
+          sudo cp -a "$control/." "$RUNNER_TEMP/io-experiment-output/"
+          sudo chown -R --no-dereference "$(id -u):$(id -g)" "$RUNNER_TEMP/io-experiment-output"
+      - name: Retain original raw evidence even when a cohort fails
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: io-contention-${{ github.run_id }}-${{ matrix.worker }}
+          path: ${{ runner.temp }}/io-experiment-output/
+          if-no-files-found: error
+          retention-days: 30
